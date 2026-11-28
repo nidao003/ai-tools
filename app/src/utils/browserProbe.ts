@@ -18,11 +18,19 @@ const COUNTRY_TZ_PREFIXES: Record<string, string[]> = {
 
 export function isPrivateOrLocalIP(ip: string): boolean {
   if (!ip) return true;
-  if (ip.endsWith('.local') || ip === '127.0.0.1' || ip === '::1') return true;
-  if (ip.startsWith('10.') || ip.startsWith('192.168.') || ip.startsWith('169.254.')) return true;
-  if (ip.startsWith('172.')) {
-    const second = Number(ip.split('.')[1]);
-    if (second >= 16 && second <= 31) return true;
+  if (ip.endsWith('.local') || ip === '::1' || ip === '0.0.0.0') return true;
+  const parts = ip.split('.');
+  if (parts.length === 4) {
+    const a = Number(parts[0]);
+    const b = Number(parts[1]);
+    if (a === 10 || a === 127) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    // RFC 2544 (198.18.0.0/15): Clash / Surge Fake-IP & TUN virtual subnet
+    if (a === 198 && (b === 18 || b === 19)) return true;
+    // RFC 6598 (100.64.0.0/10): CGNAT / Tailscale
+    if (a === 100 && b >= 64 && b <= 127) return true;
   }
   if (ip.toLowerCase().startsWith('fe80:') || ip.toLowerCase().startsWith('fc') || ip.toLowerCase().startsWith('fd')) {
     return true;
