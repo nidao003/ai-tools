@@ -611,10 +611,10 @@ onUnmounted(() => {
                     <div class="text-slate-200 font-medium">WebRTC 真实 IP 探针</div>
                     <div class="text-slate-400 mt-0.5 break-all">
                       <template v-if="leakedPublicWebRTCIPs.length">
-                        <span class="text-rose-300">泄漏公网 IP：{{ leakedPublicWebRTCIPs.join(', ') }}</span>
+                        <span class="text-rose-300">发现公网 srflx 泄漏：{{ leakedPublicWebRTCIPs.join(', ') }}</span>
                       </template>
                       <template v-else>
-                        探测地址：{{ report.browser?.webrtcIps?.join(', ') || '无公网候选暴露' }}
+                        STUN 已阻断 · 无公网 srflx 暴露{{ report.browser?.webrtcIps?.length ? `（仅本地: ${report.browser.webrtcIps.join(', ')}）` : '' }}
                       </template>
                     </div>
                   </div>

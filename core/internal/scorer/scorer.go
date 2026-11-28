@@ -78,7 +78,7 @@ func Evaluate(report probe.FullDiagnosticReport) probe.ScoreReport {
 
 	if report.Browser != nil {
 		if report.Browser.WebRTCLeak {
-			add("webrtc_leak", "WebRTC 暴露真实公网 IP", -20, "浏览器 UDP STUN 探测到与出口不一致的真实公网地址，建议检查 TUN UDP 转发或关闭浏览器 WebRTC")
+			add("webrtc_leak", "WebRTC 暴露真实公网 IP", -20, "浏览器 WebRTC STUN 探测到真实公网 srflx 地址，建议在本地客户端阻断 STUN UDP (3478-3479/5349/19302-19309) 或禁用非代理 WebRTC")
 		}
 		if report.Browser.TimezoneMismatch {
 			add("timezone_mismatch", "浏览器时区与出口不匹配", -10, "系统/浏览器时区与当前 AI 出口国家不一致，网页登录风控概率升高")
