@@ -54,4 +54,9 @@ func TestPlatformClassifiers(t *testing.T) {
 	if gemSt != "ok" {
 		t.Fatalf("expected ok when only missing API key, got %s", gemSt)
 	}
+
+	gemSt = ClassifyGeminiAPI(400, `{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT"}}`)
+	if gemSt != "ok" {
+		t.Fatalf("expected ok when dummy key reaches regional gateway, got %s", gemSt)
+	}
 }

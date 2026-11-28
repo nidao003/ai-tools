@@ -205,11 +205,13 @@ func ProbeGemini(ctx context.Context, client *http.Client, fallbackIP, fallbackC
 	}
 
 	// Check Gemini API endpoint (generativelanguage.googleapis.com)
-	apiURL := "https://generativelanguage.googleapis.com/v1beta/models"
-	apiReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
-	if strings.TrimSpace(optionalAPIKey) != "" {
-		apiReq.Header.Set("x-goog-api-key", strings.TrimSpace(optionalAPIKey))
+	// Passing a dummy key forces Google's edge to evaluate IP/region eligibility before auth.
+	apiKey := strings.TrimSpace(optionalAPIKey)
+	if apiKey == "" {
+		apiKey = "AIzaSyDummyProbeKey000000000000000000"
 	}
+	apiURL := "https://generativelanguage.googleapis.com/v1beta/models?key=" + apiKey
+	apiReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 	if apiResp, err := client.Do(apiReq); err == nil {
 		apiBody, _ := io.ReadAll(io.LimitReader(apiResp.Body, 8*1024))
 		apiResp.Body.Close()
@@ -248,7 +250,9 @@ func ClassifyGeminiAPI(status int, body string) string {
 	}
 	// Missing/invalid key without a location error proves the regional gateway accepted the IP.
 	if status == http.StatusForbidden || status == http.StatusUnauthorized || status == http.StatusBadRequest {
-		if strings.Contains(lower, "api key") || strings.Contains(lower, "unregistered callers") || strings.Contains(lower, "api_key") {
+		if strings.Contains(lower, "api key") ||
+			strings.Contains(lower, "api_key") ||
+			strings.Contains(lower, "unregistered callers") {
 			return "ok"
 		}
 		return "blocked"

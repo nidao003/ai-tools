@@ -22,12 +22,12 @@ func Evaluate(report probe.FullDiagnosticReport) probe.ScoreReport {
 		})
 	}
 
-	if report.ProxyBypassed {
-		add("proxy_bypassed", "代理掉线/回退直连", -40, "代理通道出口 IP 与直连出口 IP 完全一致，疑似代理未生效")
+	if report.ProxyBypassed && !report.TUNModeActive {
+		add("proxy_bypassed", "代理掉线/回退直连", -40, "代理通道出口 IP 与直连出口 IP 一致且归属本地运营商，疑似代理未生效")
 	}
 
 	if report.IPv6Leak {
-		add("ipv6_leak", "IPv6 泄漏风险", -15, "检测到 IPv6 出口可用且可能暴露真实网络路由或非目标地区")
+		add("ipv6_leak", "IPv6 泄漏风险", -15, "检测到 IPv6 出口地区与 IPv4 出口不一致或暴露本地路由")
 	}
 
 	if report.DNSLeak.Leaked {
@@ -35,20 +35,28 @@ func Evaluate(report probe.FullDiagnosticReport) probe.ScoreReport {
 	}
 
 	if report.Intel != nil {
-		if report.Intel.IsDatacenter || strings.EqualFold(report.Intel.ASNType, "hosting") {
-			add("datacenter_asn", "机房/云厂商 ASN", -35, fmt.Sprintf("当前 ASN (%s %s) 属于机房或 Hosting 段，AI 网页端更易弹盾", report.Intel.ASN, report.Intel.ASOrg))
+		isNonResidential := report.Intel.IsDatacenter ||
+			strings.EqualFold(report.Intel.ASNType, "hosting") ||
+			(report.Intel.IsResidential != nil && !*report.Intel.IsResidential)
+		if isNonResidential {
+			add("datacenter_asn", "非住宅 / 机房 ASN", -20, fmt.Sprintf("当前出口 (%s %s) 非原生住宅宽带，网页端更容易触发人机验证", report.Intel.ASN, report.Intel.ASOrg))
 		}
-		if report.Intel.IsProxy || report.Intel.IsVPN || report.Intel.IsTor {
-			add("proxy_vpn_flag", "代理/VPN/Tor 风险库标记", -25, "威胁情报库已标记该 IP 存在匿名代理或 VPN 属性")
+		if report.Intel.IsTor {
+			add("tor_flag", "Tor 出口节点", -30, "检测到 Tor 匿名网络出口，主流 AI 平台大概率拒绝访问")
+		} else if report.Intel.IsProxy || report.Intel.IsVPN {
+			add("proxy_vpn_flag", "代理/VPN 风险库标记", -15, "情报库已标记该 IP 属于共享代理或 VPN 出口")
 		}
 		if report.Intel.IsAbuser {
 			add("abuser_flag", "历史滥用标记", -25, "该 IP 在情报库存在 Abuse / 垃圾流量记录")
 		}
+		if report.Intel.IsBroadcast != nil && *report.Intel.IsBroadcast {
+			add("broadcast_ip", "广播 IP 标记", -10, "IPPure 识别该 IP 属于广播段，部分平台可能判定地区漂移")
+		}
 		if report.Intel.GeoMismatch {
-			add("geo_mismatch", "多库归属地冲突", -10, "多个地理情报库返回国家代码不一致，疑似广播 IP")
+			add("geo_mismatch", "多库归属地冲突", -10, "多个地理情报库返回国家代码不一致")
 		}
 		if report.Intel.FraudScore != nil && *report.Intel.FraudScore >= 75 {
-			add("ipqs_high", "IPQS 欺诈分过高", -20, fmt.Sprintf("IPQualityScore 欺诈分为 %d/100", *report.Intel.FraudScore))
+			add("fraud_score_high", "风险评分过高", -15, fmt.Sprintf("第三方欺诈风险评分为 %d/100", *report.Intel.FraudScore))
 		}
 	}
 
@@ -70,7 +78,7 @@ func Evaluate(report probe.FullDiagnosticReport) probe.ScoreReport {
 
 	if report.Browser != nil {
 		if report.Browser.WebRTCLeak {
-			add("webrtc_leak", "WebRTC 暴露非代理 IP", -20, "浏览器 WebRTC ICE 探测到与出口不一致的公网/内网地址")
+			add("webrtc_leak", "WebRTC 暴露真实公网 IP", -20, "浏览器 UDP STUN 探测到与出口不一致的真实公网地址，建议检查 TUN UDP 转发或关闭浏览器 WebRTC")
 		}
 		if report.Browser.TimezoneMismatch {
 			add("timezone_mismatch", "浏览器时区与出口不匹配", -10, "系统/浏览器时区与当前 AI 出口国家不一致，网页登录风控概率升高")
@@ -85,10 +93,10 @@ func Evaluate(report probe.FullDiagnosticReport) probe.ScoreReport {
 	summary := "出口整体干净，适合正常访问与登录"
 	if score < 50 {
 		level = "high_risk"
-		summary = "高风险出口：不建议登录重要 AI 主账号"
+		summary = "高风险出口：存在泄漏或严重风控信号，建议先排查扣分项"
 	} else if score < 80 {
 		level = "caution"
-		summary = "中等风险：建议仅作备用或优先通过 API 调用"
+		summary = "中等风险：可正常使用，但建议优先通过 API 或修复环境一致性"
 	}
 
 	return probe.ScoreReport{

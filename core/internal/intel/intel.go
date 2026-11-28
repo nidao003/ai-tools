@@ -27,7 +27,7 @@ func NewAggregator(client *http.Client) *Aggregator {
 	return &Aggregator{Client: client}
 }
 
-// FetchIntel queries ipapi.is, ipinfo.io, and ip-api.com concurrently, then optionally enriches with AbuseIPDB / IPQS.
+// FetchIntel queries my.ippure.com, ipapi.is, ipinfo.io, and ip-api.com concurrently, then optionally AbuseIPDB / IPQS.
 func (a *Aggregator) FetchIntel(ctx context.Context, ip string, keys OptionalKeys) (*probe.IPIntel, error) {
 	if strings.TrimSpace(ip) == "" {
 		return nil, fmt.Errorf("empty ip")
@@ -43,25 +43,64 @@ func (a *Aggregator) FetchIntel(ctx context.Context, ip string, keys OptionalKey
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 
-	// 1. ipapi.is (primary threat + ASN type source)
+	// 1. my.ippure.com/v1/info (direct IPPure native/fraudScore/broadcast intelligence for current exit)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if data, snap, err := a.fetchIPPure(ctx); err == nil {
+			mu.Lock()
+			result.Sources["ippure.com"] = snap
+			result.FraudScore = &data.FraudScore
+			resFlag := data.IsResidential
+			bcFlag := data.IsBroadcast
+			result.IsResidential = &resFlag
+			result.IsBroadcast = &bcFlag
+			if data.IsResidential {
+				result.ASNType = "isp"
+			} else {
+				result.IsDatacenter = true
+				if result.ASNType == "unknown" {
+					result.ASNType = "hosting"
+				}
+			}
+			if result.ASN == "" && snap.ASN != "" {
+				result.ASN = snap.ASN
+			}
+			if result.ASOrg == "" && snap.ASOrg != "" {
+				result.ASOrg = snap.ASOrg
+			}
+			if result.Country == "" {
+				result.Country = snap.Country
+				result.CountryName = snap.CountryName
+				result.Region = snap.Region
+				result.City = snap.City
+				result.Timezone = snap.Timezone
+			}
+			mu.Unlock()
+		}
+	}()
+
+	// 2. ipapi.is (threat + ASN type source)
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
 		if data, snap, err := a.fetchIPApiIs(ctx, ip); err == nil {
 			mu.Lock()
 			result.Sources["ipapi.is"] = snap
-			result.IsDatacenter = data.IsDatacenter
-			result.IsProxy = data.IsProxy
-			result.IsVPN = data.IsVPN
-			result.IsTor = data.IsTor
-			result.IsAbuser = data.IsAbuser
+			if data.IsDatacenter {
+				result.IsDatacenter = true
+			}
+			result.IsProxy = result.IsProxy || data.IsProxy
+			result.IsVPN = result.IsVPN || data.IsVPN
+			result.IsTor = result.IsTor || data.IsTor
+			result.IsAbuser = result.IsAbuser || data.IsAbuser
 			if data.ASN != "" {
 				result.ASN = data.ASN
 			}
 			if data.ASOrg != "" {
 				result.ASOrg = data.ASOrg
 			}
-			if data.ASNType != "" {
+			if data.ASNType != "" && data.ASNType != "unknown" {
 				result.ASNType = data.ASNType
 			}
 			if result.Country == "" {
@@ -75,7 +114,7 @@ func (a *Aggregator) FetchIntel(ctx context.Context, ip string, keys OptionalKey
 		}
 	}()
 
-	// 2. ipinfo.io (cross-check country / org / timezone)
+	// 3. ipinfo.io (cross-check country / org / timezone)
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -98,7 +137,7 @@ func (a *Aggregator) FetchIntel(ctx context.Context, ip string, keys OptionalKey
 		}
 	}()
 
-	// 3. ip-api.com (cross-check geo + hosting/proxy flags)
+	// 4. ip-api.com (cross-check geo + hosting/proxy flags + ASN fallback)
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -114,6 +153,12 @@ func (a *Aggregator) FetchIntel(ctx context.Context, ip string, keys OptionalKey
 			if proxyFlag {
 				result.IsProxy = true
 			}
+			if result.ASN == "" {
+				result.ASN = snap.ASN
+			}
+			if result.ASOrg == "" {
+				result.ASOrg = snap.ASOrg
+			}
 			if result.CountryName == "" {
 				result.CountryName = snap.CountryName
 			}
@@ -127,7 +172,7 @@ func (a *Aggregator) FetchIntel(ctx context.Context, ip string, keys OptionalKey
 		}
 	}()
 
-	// 4. Optional AbuseIPDB
+	// 5. Optional AbuseIPDB
 	if strings.TrimSpace(keys.AbuseIPDBKey) != "" {
 		wg.Add(1)
 		go func() {
@@ -143,7 +188,7 @@ func (a *Aggregator) FetchIntel(ctx context.Context, ip string, keys OptionalKey
 		}()
 	}
 
-	// 5. Optional IPQualityScore
+	// 6. Optional IPQualityScore
 	if strings.TrimSpace(keys.IPQSKey) != "" {
 		wg.Add(1)
 		go func() {
@@ -182,6 +227,59 @@ func DetectGeoMismatch(sources map[string]probe.GeoSourceSnapshot) bool {
 		}
 	}
 	return len(seen) > 1
+}
+
+type ipPureData struct {
+	FraudScore    int
+	IsResidential bool
+	IsBroadcast   bool
+}
+
+func (a *Aggregator) fetchIPPure(ctx context.Context) (ipPureData, probe.GeoSourceSnapshot, error) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://my.ippure.com/v1/info", nil)
+	req.Header.Set("User-Agent", probe.DefaultBrowserUA)
+	resp, err := a.Client.Do(req)
+	if err != nil {
+		return ipPureData{}, probe.GeoSourceSnapshot{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return ipPureData{}, probe.GeoSourceSnapshot{}, fmt.Errorf("ippure HTTP %d", resp.StatusCode)
+	}
+	var payload struct {
+		IP             string `json:"ip"`
+		ASN            int    `json:"asn"`
+		ASOrganization string `json:"asOrganization"`
+		Country        string `json:"country"`
+		CountryCode    string `json:"countryCode"`
+		Region         string `json:"region"`
+		City           string `json:"city"`
+		Timezone       string `json:"timezone"`
+		FraudScore     int    `json:"fraudScore"`
+		IsResidential  bool   `json:"isResidential"`
+		IsBroadcast    bool   `json:"isBroadcast"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 16*1024)).Decode(&payload); err != nil {
+		return ipPureData{}, probe.GeoSourceSnapshot{}, err
+	}
+	asnStr := ""
+	if payload.ASN > 0 {
+		asnStr = "AS" + strconv.Itoa(payload.ASN)
+	}
+	return ipPureData{
+			FraudScore:    payload.FraudScore,
+			IsResidential: payload.IsResidential,
+			IsBroadcast:   payload.IsBroadcast,
+		}, probe.GeoSourceSnapshot{
+			Source:      "ippure.com",
+			Country:     strings.ToUpper(payload.CountryCode),
+			CountryName: payload.Country,
+			Region:      payload.Region,
+			City:        payload.City,
+			ASN:         asnStr,
+			ASOrg:       payload.ASOrganization,
+			Timezone:    payload.Timezone,
+		}, nil
 }
 
 type ipApiIsData struct {

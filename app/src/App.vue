@@ -23,7 +23,7 @@ import type {
   HistoryItem,
   UserSettings,
 } from './types';
-import { gatherBrowserSignals } from './utils/browserProbe';
+import { gatherBrowserSignals, isPrivateOrLocalIP } from './utils/browserProbe';
 
 const client = ref<SentinelAPIClient | null>(null);
 const loading = ref(false);
@@ -62,8 +62,24 @@ const scoreBadgeText = computed(() => {
 const mainIP = computed(
   () => report.value?.proxyChannel.ipv4 || report.value?.proxyChannel.ipv6 || '--',
 );
+const mainIPLabel = computed(() =>
+  report.value?.proxyChannel.ipv4 ? '主出口 IPv4' : '主出口 IPv6',
+);
 const mainCountry = computed(
-  () => report.value?.intel?.country || report.value?.proxyChannel.trace?.loc || '--',
+  () =>
+    report.value?.intel?.country ||
+    report.value?.proxyChannel.ipv4Country ||
+    report.value?.proxyChannel.trace?.loc ||
+    '--',
+);
+
+const platformIPSplit = computed(() => {
+  const ips = (report.value?.aiPlatforms || []).map((p) => p.exitIp).filter(Boolean);
+  return new Set(ips).size > 1;
+});
+
+const leakedPublicWebRTCIPs = computed(() =>
+  (report.value?.browser?.webrtcIps || []).filter((ip) => !isPrivateOrLocalIP(ip)),
 );
 
 const platformLabels: Record<AIPlatformCheck['platform'], string> = {
@@ -71,6 +87,14 @@ const platformLabels: Record<AIPlatformCheck['platform'], string> = {
   chatgpt: 'ChatGPT (OpenAI)',
   gemini: 'Gemini (Google)',
 };
+
+function formatIP(ip?: string): string {
+  if (!ip) return '--';
+  if (ip.includes(':') && ip.length > 22) {
+    return `${ip.slice(0, 14)}…${ip.slice(-6)}`;
+  }
+  return ip;
+}
 
 function statusLabel(status: string): string {
   switch (status) {
@@ -101,7 +125,9 @@ function statusPillClass(status: string): string {
   }
 }
 
-function asnTypeLabel(asnType?: string): string {
+function asnTypeLabel(asnType?: string, isResidential?: boolean): string {
+  if (isResidential === true) return '原生住宅 / ISP';
+  if (isResidential === false && (!asnType || asnType === 'unknown')) return '非住宅 / 商用或机房';
   switch ((asnType || '').toLowerCase()) {
     case 'isp':
       return '住宅 / ISP 原生';
@@ -128,7 +154,6 @@ async function runProbe(forceRefresh = false) {
     });
     report.value = baseReport;
 
-    // Step 2: Run real Chromium probe + WebRTC/Timezone check in parallel, then merge & rescore
     const knownExitIPs = [
       baseReport.proxyChannel.ipv4 || '',
       baseReport.proxyChannel.ipv6 || '',
@@ -138,7 +163,9 @@ async function runProbe(forceRefresh = false) {
     const [browserSignals, chromiumPlatforms] = await Promise.all([
       gatherBrowserSignals(
         knownExitIPs,
-        baseReport.intel?.country || baseReport.proxyChannel.trace?.loc,
+        baseReport.intel?.country ||
+          baseReport.proxyChannel.ipv4Country ||
+          baseReport.proxyChannel.trace?.loc,
         baseReport.intel?.timezone,
       ),
       window.sentinelAPI
@@ -156,7 +183,7 @@ async function runProbe(forceRefresh = false) {
     if (window.sentinelAPI) {
       await window.sentinelAPI.updateTray(
         merged.scoreReport.level,
-        merged.intel?.country || merged.proxyChannel.trace?.loc || '--',
+        merged.intel?.country || merged.proxyChannel.ipv4Country || merged.proxyChannel.trace?.loc || '--',
         merged.scoreReport.score,
       );
     }
@@ -304,7 +331,6 @@ onUnmounted(() => {
     </header>
 
     <main class="flex-1 max-w-6xl w-full mx-auto px-5 py-5 space-y-5">
-      <!-- Error banner -->
       <div
         v-if="errorMsg"
         class="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200 flex items-center gap-2"
@@ -313,7 +339,6 @@ onUnmounted(() => {
         <span>{{ errorMsg }}</span>
       </div>
 
-      <!-- Critical alerts -->
       <div
         v-if="report?.proxyBypassed"
         class="rounded-xl border border-rose-500/60 bg-rose-500/15 px-4 py-3 text-sm text-rose-200 flex items-center gap-2.5"
@@ -321,33 +346,40 @@ onUnmounted(() => {
         <ShieldAlert class="w-5 h-5 text-rose-400 shrink-0" />
         <div>
           <strong class="font-semibold">代理掉线告警：</strong>
-          代理通道出口 ({{ report.proxyChannel.ipv4 }}) 与直连出口 ({{ report.directChannel.ipv4 }}) 完全一致，请勿在此状态下访问 AI 网页端！
+          代理通道出口 ({{ report.proxyChannel.ipv4 }}) 与直连出口 ({{ report.directChannel.ipv4 }}) 一致且归属本地运营商，请勿在此状态下访问 AI 网页端！
         </div>
       </div>
 
       <!-- Navigation Tabs -->
-      <div class="flex items-center gap-2 border-b border-slate-800 pb-2 text-xs">
-        <button
-          @click="activeTab = 'overview'"
-          :class="activeTab === 'overview' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'"
-          class="px-3 py-1.5 rounded-lg font-medium inline-flex items-center gap-1.5 cursor-pointer"
-        >
-          <Activity class="w-3.5 h-3.5" /> 实时诊断面板
-        </button>
-        <button
-          @click="activeTab = 'history'"
-          :class="activeTab === 'history' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'"
-          class="px-3 py-1.5 rounded-lg font-medium inline-flex items-center gap-1.5 cursor-pointer"
-        >
-          <History class="w-3.5 h-3.5" /> 检测历史 ({{ history.length }})
-        </button>
-        <button
-          @click="activeTab = 'drifts'"
-          :class="activeTab === 'drifts' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'"
-          class="px-3 py-1.5 rounded-lg font-medium inline-flex items-center gap-1.5 cursor-pointer"
-        >
-          <AlertTriangle class="w-3.5 h-3.5" /> 出口漂移事件 ({{ drifts.length }})
-        </button>
+      <div class="flex items-center justify-between border-b border-slate-800 pb-2 text-xs">
+        <div class="flex items-center gap-2">
+          <button
+            @click="activeTab = 'overview'"
+            :class="activeTab === 'overview' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'"
+            class="px-3 py-1.5 rounded-lg font-medium inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Activity class="w-3.5 h-3.5" /> 实时诊断面板
+          </button>
+          <button
+            @click="activeTab = 'history'"
+            :class="activeTab === 'history' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'"
+            class="px-3 py-1.5 rounded-lg font-medium inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <History class="w-3.5 h-3.5" /> 检测历史 ({{ history.length }})
+          </button>
+          <button
+            @click="activeTab = 'drifts'"
+            :class="activeTab === 'drifts' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'"
+            class="px-3 py-1.5 rounded-lg font-medium inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <AlertTriangle class="w-3.5 h-3.5" /> 出口漂移事件 ({{ drifts.length }})
+          </button>
+        </div>
+
+        <div v-if="platformIPSplit" class="text-amber-300 flex items-center gap-1.5">
+          <AlertTriangle class="w-3.5 h-3.5" />
+          <span>检测到三家 AI 出口 IP 不一致（分流或 IPv4/IPv6 偏好差异）</span>
+        </div>
       </div>
 
       <!-- OVERVIEW TAB -->
@@ -357,7 +389,7 @@ onUnmounted(() => {
           v-if="report"
           class="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 grid grid-cols-1 md:grid-cols-12 gap-5 items-center"
         >
-          <div class="md:col-span-3 flex items-center gap-4">
+          <div class="md:col-span-4 flex items-center gap-4">
             <div
               :class="scoreColorClass"
               class="w-20 h-20 rounded-2xl border flex flex-col items-center justify-center shrink-0"
@@ -365,63 +397,81 @@ onUnmounted(() => {
               <span class="text-2xl font-bold leading-none">{{ report.scoreReport.score }}</span>
               <span class="text-[11px] mt-1 opacity-85">{{ scoreBadgeText }}</span>
             </div>
-            <div>
+            <div class="min-w-0">
               <div class="text-xs text-slate-400">综合评价</div>
-              <div class="text-sm font-medium text-slate-100 mt-0.5">
+              <div class="text-sm font-medium text-slate-100 mt-0.5 leading-snug">
                 {{ report.scoreReport.summary }}
               </div>
-              <div class="text-[11px] text-slate-500 mt-1">
-                代理模式：{{ report.proxyMode }}
-                <span v-if="report.proxyAddr">({{ report.proxyAddr }})</span>
+              <div class="text-[11px] text-slate-500 mt-1 flex flex-wrap items-center gap-1.5">
+                <span>{{ report.proxyMode }}</span>
+                <span v-if="report.proxyAddr" class="truncate">({{ report.proxyAddr }})</span>
+                <span
+                  v-if="report.tunModeActive"
+                  class="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30"
+                >
+                  TUN 全局接管
+                </span>
               </div>
             </div>
           </div>
 
-          <div class="md:col-span-5 space-y-1.5 border-t md:border-t-0 md:border-l border-slate-800 pt-3 md:pt-0 md:pl-5">
+          <div class="md:col-span-4 space-y-1.5 border-t md:border-t-0 md:border-l border-slate-800 pt-3 md:pt-0 md:pl-5 min-w-0">
             <div class="flex items-center gap-2 text-xs text-slate-400">
-              <Globe class="w-3.5 h-3.5 text-emerald-400" /> 主出口 IPv4
+              <Globe class="w-3.5 h-3.5 text-emerald-400" /> {{ mainIPLabel }}
               <span
                 v-if="report.intel?.fromCache"
                 class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400"
                 >情报缓存</span
               >
             </div>
-            <div class="text-xl font-mono font-semibold text-white tracking-tight">
-              {{ mainIP }}
-              <span class="text-sm font-normal text-slate-400 ml-1.5">
-                {{ mainCountry }}
-                <template v-if="report.intel?.city">· {{ report.intel.city }}</template>
+            <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <span class="text-xl font-mono font-semibold text-white tracking-tight" :title="mainIP">
+                {{ formatIP(mainIP) }}
+              </span>
+              <span class="text-xs text-slate-300 whitespace-nowrap">
+                {{ mainCountry }}<template v-if="report.intel?.city"> · {{ report.intel.city }}</template>
               </span>
             </div>
-            <div class="text-xs text-slate-400 flex flex-wrap items-center gap-2">
-              <span v-if="report.intel?.asn">{{ report.intel.asn }} · {{ report.intel.asOrg }}</span>
+            <div class="text-xs text-slate-400 flex flex-wrap items-center gap-1.5">
+              <span v-if="report.intel?.asn" class="truncate max-w-full" :title="`${report.intel.asn} ${report.intel.asOrg}`">
+                {{ report.intel.asn }} · {{ report.intel.asOrg }}
+              </span>
               <span
-                v-if="report.intel?.asnType"
-                class="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700"
+                class="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700 whitespace-nowrap"
               >
-                {{ asnTypeLabel(report.intel.asnType) }}
+                {{ asnTypeLabel(report.intel?.asnType, report.intel?.isResidential) }}
               </span>
             </div>
           </div>
 
           <div class="md:col-span-4 space-y-1.5 border-t md:border-t-0 md:border-l border-slate-800 pt-3 md:pt-0 md:pl-5 text-xs">
-            <div class="flex justify-between">
-              <span class="text-slate-400">直连对照 IP：</span>
-              <span class="font-mono text-slate-300">{{ report.directChannel.ipv4 || '--' }}</span>
-            </div>
-            <div class="flex justify-between">
-              <span class="text-slate-400">代理 IPv6：</span>
-              <span class="font-mono" :class="report.ipv6Leak ? 'text-rose-400' : 'text-slate-300'">
-                {{ report.proxyChannel.ipv6 || '无 / 未泄漏' }}
+            <div class="flex justify-between gap-2">
+              <span class="text-slate-400 shrink-0">直连对照 IP：</span>
+              <span class="font-mono text-slate-300 truncate" :title="report.directChannel.ipv4 || report.directChannel.ipv6">
+                {{ report.tunModeActive ? 'TUN 已接管直连' : formatIP(report.directChannel.ipv4 || report.directChannel.ipv6) }}
               </span>
             </div>
-            <div class="flex justify-between">
-              <span class="text-slate-400">Cloudflare Colo：</span>
-              <span class="font-mono text-slate-300">{{ report.proxyChannel.trace?.colo || '--' }}</span>
+            <div class="flex justify-between gap-2">
+              <span class="text-slate-400 shrink-0">代理 IPv6：</span>
+              <span
+                class="font-mono truncate"
+                :class="report.ipv6Leak ? 'text-rose-400' : 'text-slate-300'"
+                :title="report.proxyChannel.ipv6"
+              >
+                {{ formatIP(report.proxyChannel.ipv6) }}
+              </span>
             </div>
-            <div class="flex justify-between">
-              <span class="text-slate-400">通道延迟：</span>
-              <span class="font-mono text-slate-300">{{ report.proxyChannel.latencyMs }} ms</span>
+            <div class="flex justify-between gap-2">
+              <span class="text-slate-400 shrink-0">IPPure 风险分：</span>
+              <span class="font-mono text-slate-200">
+                {{ report.intel?.fraudScore !== undefined ? `${report.intel.fraudScore} / 100` : '--' }}
+              </span>
+            </div>
+            <div class="flex justify-between gap-2">
+              <span class="text-slate-400 shrink-0">CF Colo / 延迟：</span>
+              <span class="font-mono text-slate-300">
+                {{ report.proxyChannel.trace?.colo || '--' }} · {{ report.proxyChannel.latencyMs }} ms
+              </span>
             </div>
           </div>
         </section>
@@ -444,13 +494,13 @@ onUnmounted(() => {
             </div>
 
             <div class="rounded-xl bg-slate-950/70 border border-slate-800/80 px-3 py-2 text-xs space-y-1">
-              <div class="flex justify-between">
-                <span class="text-slate-400">实际出口 IP</span>
-                <span class="font-mono text-slate-100">{{ p.exitIp || '--' }}</span>
+              <div class="flex justify-between gap-2">
+                <span class="text-slate-400 shrink-0">实际出口 IP</span>
+                <span class="font-mono text-slate-100 truncate" :title="p.exitIp">{{ formatIP(p.exitIp) }}</span>
               </div>
-              <div class="flex justify-between">
-                <span class="text-slate-400">归属地 / Colo</span>
-                <span class="font-mono text-slate-200">
+              <div class="flex justify-between gap-2">
+                <span class="text-slate-400 shrink-0">归属地 / Colo</span>
+                <span class="font-mono text-slate-200 whitespace-nowrap">
                   {{ p.exitCountry || '--' }}<template v-if="p.colo"> · {{ p.colo }}</template>
                 </span>
               </div>
@@ -485,7 +535,6 @@ onUnmounted(() => {
 
         <!-- Deductions + Intel Cross Check + Leaks -->
         <section v-if="report" class="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <!-- Left: Risk Tags & Transparent Deductions -->
           <div class="lg:col-span-6 rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-4">
             <div class="flex items-center justify-between">
               <h3 class="text-sm font-semibold text-white flex items-center gap-2">
@@ -496,9 +545,15 @@ onUnmounted(() => {
             <div v-if="report.intel" class="flex flex-wrap gap-2 text-xs">
               <span
                 class="px-2.5 py-1 rounded-full border"
-                :class="report.intel.isDatacenter ? 'border-amber-500/40 bg-amber-500/10 text-amber-300' : 'border-slate-700 bg-slate-800/50 text-slate-400'"
+                :class="report.intel.isResidential === true ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300' : 'border-amber-500/40 bg-amber-500/10 text-amber-300'"
               >
-                机房 IP: {{ report.intel.isDatacenter ? '是' : '否' }}
+                原生住宅: {{ report.intel.isResidential === true ? '是' : report.intel.isResidential === false ? '否' : '未知' }}
+              </span>
+              <span
+                class="px-2.5 py-1 rounded-full border"
+                :class="report.intel.isBroadcast ? 'border-amber-500/40 bg-amber-500/10 text-amber-300' : 'border-slate-700 bg-slate-800/50 text-slate-400'"
+              >
+                广播 IP: {{ report.intel.isBroadcast ? '是' : '否' }}
               </span>
               <span
                 class="px-2.5 py-1 rounded-full border"
@@ -508,27 +563,9 @@ onUnmounted(() => {
               </span>
               <span
                 class="px-2.5 py-1 rounded-full border"
-                :class="report.intel.isTor ? 'border-rose-500/40 bg-rose-500/10 text-rose-300' : 'border-slate-700 bg-slate-800/50 text-slate-400'"
-              >
-                Tor: {{ report.intel.isTor ? '是' : '否' }}
-              </span>
-              <span
-                class="px-2.5 py-1 rounded-full border"
                 :class="report.intel.isAbuser ? 'border-rose-500/40 bg-rose-500/10 text-rose-300' : 'border-slate-700 bg-slate-800/50 text-slate-400'"
               >
                 滥用历史: {{ report.intel.isAbuser ? '是' : '否' }}
-              </span>
-              <span
-                v-if="report.intel.abuseScore !== undefined"
-                class="px-2.5 py-1 rounded-full border border-slate-700 bg-slate-800/50 text-slate-300"
-              >
-                AbuseIPDB: {{ report.intel.abuseScore }}%
-              </span>
-              <span
-                v-if="report.intel.fraudScore !== undefined"
-                class="px-2.5 py-1 rounded-full border border-slate-700 bg-slate-800/50 text-slate-300"
-              >
-                IPQS Fraud: {{ report.intel.fraudScore }}
               </span>
             </div>
 
@@ -550,7 +587,6 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <!-- Right: Leak & Multi-source Geo Comparison -->
           <div class="lg:col-span-6 space-y-4">
             <div class="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">
               <h3 class="text-sm font-semibold text-white flex items-center gap-2">
@@ -571,10 +607,15 @@ onUnmounted(() => {
                 </div>
 
                 <div class="flex items-center justify-between rounded-xl bg-slate-950/60 px-3 py-2 border border-slate-800">
-                  <div>
+                  <div class="min-w-0">
                     <div class="text-slate-200 font-medium">WebRTC 真实 IP 探针</div>
-                    <div class="text-slate-400 mt-0.5">
-                      探测地址：{{ report.browser?.webrtcIps?.join(', ') || '无公网候选暴露' }}
+                    <div class="text-slate-400 mt-0.5 break-all">
+                      <template v-if="leakedPublicWebRTCIPs.length">
+                        <span class="text-rose-300">泄漏公网 IP：{{ leakedPublicWebRTCIPs.join(', ') }}</span>
+                      </template>
+                      <template v-else>
+                        探测地址：{{ report.browser?.webrtcIps?.join(', ') || '无公网候选暴露' }}
+                      </template>
                     </div>
                   </div>
                   <span
@@ -623,8 +664,8 @@ onUnmounted(() => {
                     <tr v-for="(src, name) in report.intel.sources" :key="name">
                       <td class="py-1.5 pr-3 font-medium text-slate-200">{{ name }}</td>
                       <td class="py-1.5 pr-3 font-mono text-slate-300">{{ src.country || '--' }}</td>
-                      <td class="py-1.5 pr-3 text-slate-400">{{ src.city || src.region || '--' }}</td>
-                      <td class="py-1.5 text-slate-400 truncate max-w-[180px]">
+                      <td class="py-1.5 pr-3 text-slate-400 whitespace-nowrap">{{ src.city || src.region || '--' }}</td>
+                      <td class="py-1.5 text-slate-400 truncate max-w-[200px]" :title="`${src.asn} ${src.asOrg}`">
                         {{ src.asn }} {{ src.asOrg }}
                       </td>
                     </tr>
@@ -635,7 +676,6 @@ onUnmounted(() => {
           </div>
         </section>
 
-        <!-- Empty loading state -->
         <section v-else class="rounded-2xl border border-slate-800 bg-slate-900/50 p-12 text-center text-slate-400 text-sm">
           {{ loading ? '正在并发探测代理通道、AI 三平台出口与 IP 纯净度...' : '点击右上角「立即检测」开始评估当前网络出口' }}
         </section>
@@ -659,7 +699,7 @@ onUnmounted(() => {
               <tr v-for="item in history" :key="item.runId">
                 <td class="py-2 pr-3 text-slate-400">{{ new Date(item.timestamp).toLocaleString() }}</td>
                 <td class="py-2 pr-3 text-slate-300">{{ item.proxyMode }}</td>
-                <td class="py-2 pr-3 font-mono text-slate-200">{{ item.mainIp }} ({{ item.mainCountry || '--' }})</td>
+                <td class="py-2 pr-3 font-mono text-slate-200">{{ formatIP(item.mainIp) }} ({{ item.mainCountry || '--' }})</td>
                 <td class="py-2 pr-3 font-semibold">{{ item.score }} ({{ item.riskLevel }})</td>
                 <td class="py-2 flex flex-wrap gap-1.5">
                   <span
@@ -689,7 +729,7 @@ onUnmounted(() => {
             <div>
               <span class="font-semibold text-amber-300 mr-2">{{ ev.eventType }}</span>
               <span class="font-mono text-slate-300">
-                {{ ev.prevIp || '--' }} ({{ ev.prevCountry || '--' }}) → {{ ev.newIp }} ({{ ev.newCountry || '--' }})
+                {{ formatIP(ev.prevIp) }} ({{ ev.prevCountry || '--' }}) → {{ formatIP(ev.newIp) }} ({{ ev.newCountry || '--' }})
               </span>
             </div>
             <span class="text-slate-500">{{ new Date(ev.createdAt).toLocaleString() }}</span>
@@ -728,7 +768,7 @@ onUnmounted(() => {
           </label>
 
           <hr class="border-slate-800" />
-          <div class="text-slate-400">可选增强 API Key（仅存本地 SQLite，留空即可免费使用基础多库探测）</div>
+          <div class="text-slate-400">可选增强 API Key（仅存本地 SQLite，留空即可免费使用 IPPure + 多库探测）</div>
 
           <label class="block space-y-1">
             <span class="text-slate-300">AbuseIPDB API Key</span>

@@ -169,8 +169,8 @@ func (s *Server) RunFullProbe(ctx context.Context, req probeRequest) (*probe.Ful
 	if mainIP == "" {
 		mainIP = proxyCh.IPv6
 	}
-	mainCountry := ""
-	if proxyCh.Trace != nil {
+	mainCountry := proxyCh.IPv4Country
+	if mainCountry == "" && proxyCh.Trace != nil {
 		mainCountry = proxyCh.Trace.Loc
 	}
 
@@ -231,8 +231,24 @@ func (s *Server) RunFullProbe(ctx context.Context, req probeRequest) (*probe.Ful
 	}
 	dnsRes = probe.ProbeDNSLeak(probeCtx, proxyClient, expectedCountryName)
 
-	proxyBypassed := mode != "direct" && proxyAddr != "" && proxyCh.IPv4 != "" && directCh.IPv4 != "" && proxyCh.IPv4 == directCh.IPv4
-	ipv6Leak := mode != "direct" && proxyAddr != "" && proxyCh.IPv6 != "" && directCh.IPv6 != "" && proxyCh.IPv6 == directCh.IPv6
+	hasTUN := probe.HasFakeIPTUN()
+	sameIPv4 := proxyCh.IPv4 != "" && directCh.IPv4 != "" && proxyCh.IPv4 == directCh.IPv4
+	sameIPv6 := proxyCh.IPv6 != "" && directCh.IPv6 != "" && proxyCh.IPv6 == directCh.IPv6
+	isProxyOrForeignExit := (mainCountry != "" && !strings.EqualFold(mainCountry, "CN")) ||
+		(ipIntel != nil && (ipIntel.IsDatacenter || ipIntel.IsProxy || ipIntel.IsVPN))
+
+	tunModeActive := false
+	proxyBypassed := false
+	if mode != "direct" && proxyAddr != "" && (sameIPv4 || (proxyCh.IPv4 == "" && sameIPv6)) {
+		if hasTUN || isProxyOrForeignExit {
+			tunModeActive = true
+		} else {
+			proxyBypassed = true
+		}
+	}
+
+	ipv6CountryMismatch := proxyCh.IPv6 != "" && proxyCh.IPv6Country != "" && mainCountry != "" && !strings.EqualFold(proxyCh.IPv6Country, mainCountry)
+	ipv6Leak := mode != "direct" && proxyAddr != "" && (ipv6CountryMismatch || (sameIPv6 && !tunModeActive && !isProxyOrForeignExit))
 
 	report := &probe.FullDiagnosticReport{
 		Timestamp:     time.Now().UTC(),
@@ -240,6 +256,7 @@ func (s *Server) RunFullProbe(ctx context.Context, req probeRequest) (*probe.Ful
 		ProxyAddr:     proxyAddr,
 		ProxyChannel:  proxyCh,
 		DirectChannel: directCh,
+		TUNModeActive: tunModeActive,
 		ProxyBypassed: proxyBypassed,
 		IPv6Leak:      ipv6Leak,
 		DNSLeak:       dnsRes,

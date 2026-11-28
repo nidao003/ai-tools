@@ -12,6 +12,8 @@ export interface ChannelResult {
   proxyUsed?: string;
   ipv4?: string;
   ipv6?: string;
+  ipv4Country?: string;
+  ipv6Country?: string;
   trace?: TraceInfo;
   latencyMs: number;
   error?: string;
@@ -67,6 +69,8 @@ export interface IPIntel {
   isVpn: boolean;
   isTor: boolean;
   isAbuser: boolean;
+  isResidential?: boolean;
+  isBroadcast?: boolean;
   geoMismatch: boolean;
   abuseScore?: number;
   fraudScore?: number;
@@ -105,6 +109,7 @@ export interface FullDiagnosticReport {
   proxyAddr: string;
   proxyChannel: ChannelResult;
   directChannel: ChannelResult;
+  tunModeActive: boolean;
   proxyBypassed: boolean;
   ipv6Leak: boolean;
   dnsLeak: DNSLeakResult;

@@ -13,13 +13,15 @@ type TraceInfo struct {
 }
 
 type ChannelResult struct {
-	Mode      string     `json:"mode"` // "proxy" or "direct"
-	ProxyUsed string     `json:"proxyUsed,omitempty"`
-	IPv4      string     `json:"ipv4,omitempty"`
-	IPv6      string     `json:"ipv6,omitempty"`
-	Trace     *TraceInfo `json:"trace,omitempty"`
-	LatencyMs int64      `json:"latencyMs"`
-	Error     string     `json:"error,omitempty"`
+	Mode        string     `json:"mode"` // "proxy" or "direct"
+	ProxyUsed   string     `json:"proxyUsed,omitempty"`
+	IPv4        string     `json:"ipv4,omitempty"`
+	IPv6        string     `json:"ipv6,omitempty"`
+	IPv4Country string     `json:"ipv4Country,omitempty"`
+	IPv6Country string     `json:"ipv6Country,omitempty"`
+	Trace       *TraceInfo `json:"trace,omitempty"`
+	LatencyMs   int64      `json:"latencyMs"`
+	Error       string     `json:"error,omitempty"`
 }
 
 type AIPlatformCheck struct {
@@ -58,26 +60,28 @@ type GeoSourceSnapshot struct {
 }
 
 type IPIntel struct {
-	IP           string                       `json:"ip"`
-	ASN          string                       `json:"asn"`
-	ASOrg        string                       `json:"asOrg"`
-	ASNType      string                       `json:"asnType"` // "isp", "hosting", "business", "education", "unknown"
-	Country      string                       `json:"country"`
-	CountryName  string                       `json:"countryName"`
-	Region       string                       `json:"region"`
-	City         string                       `json:"city"`
-	Timezone     string                       `json:"timezone"`
-	IsDatacenter bool                         `json:"isDatacenter"`
-	IsProxy      bool                         `json:"isProxy"`
-	IsVPN        bool                         `json:"isVpn"`
-	IsTor        bool                         `json:"isTor"`
-	IsAbuser     bool                         `json:"isAbuser"`
-	GeoMismatch  bool                         `json:"geoMismatch"`
-	AbuseScore   *int                         `json:"abuseScore,omitempty"`
-	FraudScore   *int                         `json:"fraudScore,omitempty"`
-	Sources      map[string]GeoSourceSnapshot `json:"sources"`
-	FromCache    bool                         `json:"fromCache"`
-	FetchedAt    string                       `json:"fetchedAt"`
+	IP            string                       `json:"ip"`
+	ASN           string                       `json:"asn"`
+	ASOrg         string                       `json:"asOrg"`
+	ASNType       string                       `json:"asnType"` // "isp", "hosting", "business", "education", "unknown"
+	Country       string                       `json:"country"`
+	CountryName   string                       `json:"countryName"`
+	Region        string                       `json:"region"`
+	City          string                       `json:"city"`
+	Timezone      string                       `json:"timezone"`
+	IsDatacenter  bool                         `json:"isDatacenter"`
+	IsProxy       bool                         `json:"isProxy"`
+	IsVPN         bool                         `json:"isVpn"`
+	IsTor         bool                         `json:"isTor"`
+	IsAbuser      bool                         `json:"isAbuser"`
+	IsResidential *bool                        `json:"isResidential,omitempty"`
+	IsBroadcast   *bool                        `json:"isBroadcast,omitempty"`
+	GeoMismatch   bool                         `json:"geoMismatch"`
+	AbuseScore    *int                         `json:"abuseScore,omitempty"`
+	FraudScore    *int                         `json:"fraudScore,omitempty"`
+	Sources       map[string]GeoSourceSnapshot `json:"sources"`
+	FromCache     bool                         `json:"fromCache"`
+	FetchedAt     string                       `json:"fetchedAt"`
 }
 
 type ScoreDeduction struct {
@@ -95,12 +99,12 @@ type ScoreReport struct {
 }
 
 type BrowserSignals struct {
-	WebRTCLeak      bool     `json:"webrtcLeak"`
-	WebRTCIPs       []string `json:"webrtcIps,omitempty"`
-	Timezone        string   `json:"timezone,omitempty"`
-	Language        string   `json:"language,omitempty"`
-	TimezoneMismatch bool    `json:"timezoneMismatch"`
-	Notes           string   `json:"notes,omitempty"`
+	WebRTCLeak       bool     `json:"webrtcLeak"`
+	WebRTCIPs        []string `json:"webrtcIps,omitempty"`
+	Timezone         string   `json:"timezone,omitempty"`
+	Language         string   `json:"language,omitempty"`
+	TimezoneMismatch bool     `json:"timezoneMismatch"`
+	Notes            string   `json:"notes,omitempty"`
 }
 
 type FullDiagnosticReport struct {
@@ -110,6 +114,7 @@ type FullDiagnosticReport struct {
 	ProxyAddr     string            `json:"proxyAddr"`
 	ProxyChannel  ChannelResult     `json:"proxyChannel"`
 	DirectChannel ChannelResult     `json:"directChannel"`
+	TUNModeActive bool              `json:"tunModeActive"`
 	ProxyBypassed bool              `json:"proxyBypassed"`
 	IPv6Leak      bool              `json:"ipv6Leak"`
 	DNSLeak       DNSLeakResult     `json:"dnsLeak"`
@@ -120,14 +125,14 @@ type FullDiagnosticReport struct {
 }
 
 type LightTraceSnapshot struct {
-	Timestamp     time.Time                  `json:"timestamp"`
-	ProxyMode     string                     `json:"proxyMode"`
-	ProxyAddr     string                     `json:"proxyAddr"`
-	MainIP        string                     `json:"mainIp"`
-	MainCountry   string                     `json:"mainCountry"`
-	DirectIP      string                     `json:"directIp"`
-	ProxyBypassed bool                       `json:"proxyBypassed"`
-	PlatformIPs   map[string]TraceInfo       `json:"platformIps"`
-	LatencyMs     int64                      `json:"latencyMs"`
-	Error         string                     `json:"error,omitempty"`
+	Timestamp     time.Time            `json:"timestamp"`
+	ProxyMode     string               `json:"proxyMode"`
+	ProxyAddr     string               `json:"proxyAddr"`
+	MainIP        string               `json:"mainIp"`
+	MainCountry   string               `json:"mainCountry"`
+	DirectIP      string               `json:"directIp"`
+	ProxyBypassed bool                 `json:"proxyBypassed"`
+	PlatformIPs   map[string]TraceInfo `json:"platformIps"`
+	LatencyMs     int64                `json:"latencyMs"`
+	Error         string               `json:"error,omitempty"`
 }
