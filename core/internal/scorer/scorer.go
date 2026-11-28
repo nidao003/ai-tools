@@ -1,0 +1,100 @@
+package scorer
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/nidao003/ai-tools/core/internal/probe"
+)
+
+// Evaluate computes a transparent 0-100 risk score with explicit deductions.
+func Evaluate(report probe.FullDiagnosticReport) probe.ScoreReport {
+	score := 100
+	var deductions []probe.ScoreDeduction
+
+	add := func(code, label string, delta int, reason string) {
+		score += delta
+		deductions = append(deductions, probe.ScoreDeduction{
+			Code:   code,
+			Label:  label,
+			Delta:  delta,
+			Reason: reason,
+		})
+	}
+
+	if report.ProxyBypassed {
+		add("proxy_bypassed", "代理掉线/回退直连", -40, "代理通道出口 IP 与直连出口 IP 完全一致，疑似代理未生效")
+	}
+
+	if report.IPv6Leak {
+		add("ipv6_leak", "IPv6 泄漏风险", -15, "检测到 IPv6 出口可用且可能暴露真实网络路由或非目标地区")
+	}
+
+	if report.DNSLeak.Leaked {
+		add("dns_leak", "DNS 泄漏风险", -15, report.DNSLeak.Description)
+	}
+
+	if report.Intel != nil {
+		if report.Intel.IsDatacenter || strings.EqualFold(report.Intel.ASNType, "hosting") {
+			add("datacenter_asn", "机房/云厂商 ASN", -35, fmt.Sprintf("当前 ASN (%s %s) 属于机房或 Hosting 段，AI 网页端更易弹盾", report.Intel.ASN, report.Intel.ASOrg))
+		}
+		if report.Intel.IsProxy || report.Intel.IsVPN || report.Intel.IsTor {
+			add("proxy_vpn_flag", "代理/VPN/Tor 风险库标记", -25, "威胁情报库已标记该 IP 存在匿名代理或 VPN 属性")
+		}
+		if report.Intel.IsAbuser {
+			add("abuser_flag", "历史滥用标记", -25, "该 IP 在情报库存在 Abuse / 垃圾流量记录")
+		}
+		if report.Intel.GeoMismatch {
+			add("geo_mismatch", "多库归属地冲突", -10, "多个地理情报库返回国家代码不一致，疑似广播 IP")
+		}
+		if report.Intel.FraudScore != nil && *report.Intel.FraudScore >= 75 {
+			add("ipqs_high", "IPQS 欺诈分过高", -20, fmt.Sprintf("IPQualityScore 欺诈分为 %d/100", *report.Intel.FraudScore))
+		}
+	}
+
+	challengeCount := 0
+	blockedCount := 0
+	for _, p := range report.AIPlatforms {
+		switch p.WebStatus {
+		case "challenge":
+			challengeCount++
+		case "blocked", "unsupported_region":
+			blockedCount++
+		}
+	}
+	if blockedCount > 0 {
+		add("ai_web_blocked", "AI 平台明确拦截或地区受限", -25, fmt.Sprintf("有 %d 个 AI 平台网页端返回拦截或地区不支持", blockedCount))
+	} else if challengeCount > 0 {
+		add("ai_cf_challenge", "触发 Cloudflare 人机质询", -15, fmt.Sprintf("有 %d 个 AI 平台网页端触发 CF Challenge", challengeCount))
+	}
+
+	if report.Browser != nil {
+		if report.Browser.WebRTCLeak {
+			add("webrtc_leak", "WebRTC 暴露非代理 IP", -20, "浏览器 WebRTC ICE 探测到与出口不一致的公网/内网地址")
+		}
+		if report.Browser.TimezoneMismatch {
+			add("timezone_mismatch", "浏览器时区与出口不匹配", -10, "系统/浏览器时区与当前 AI 出口国家不一致，网页登录风控概率升高")
+		}
+	}
+
+	if score < 0 {
+		score = 0
+	}
+
+	level := "safe"
+	summary := "出口整体干净，适合正常访问与登录"
+	if score < 50 {
+		level = "high_risk"
+		summary = "高风险出口：不建议登录重要 AI 主账号"
+	} else if score < 80 {
+		level = "caution"
+		summary = "中等风险：建议仅作备用或优先通过 API 调用"
+	}
+
+	return probe.ScoreReport{
+		Score:      score,
+		Level:      level,
+		Summary:    summary,
+		Deductions: deductions,
+	}
+}

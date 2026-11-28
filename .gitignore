@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+app/node_modules/
+
+# Build artifacts
+core/bin/
+app/dist/
+app/dist-electron/
+app/release/
+
+# Local data & secrets
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.local
+
+# OS
+.DS_Store

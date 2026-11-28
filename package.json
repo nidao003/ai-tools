@@ -1,0 +1,15 @@
+{
+  "name": "ai-tools",
+  "version": "0.1.0",
+  "private": true,
+  "description": "IP-Sentinel: Local macOS desktop inspector for Claude, ChatGPT, and Gemini exit safety & IP purity",
+  "scripts": {
+    "test:core": "cd core && go test ./...",
+    "build:core": "cd core && mkdir -p bin && go build -o bin/sentinel-core ./cmd/sentinel",
+    "dev:app": "npm --prefix app run dev",
+    "test:app": "npm --prefix app run test",
+    "typecheck:app": "npm --prefix app run typecheck",
+    "build:app": "npm run build:core && npm --prefix app run build",
+    "package:mac": "npm run build:core && npm --prefix app run package:mac"
+  }
+}
